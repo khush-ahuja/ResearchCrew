@@ -1,6 +1,8 @@
 # ResearchCrew
 
-[![tests](https://github.com/khush-ahuja/ResearchCrew/actions/workflows/tests.yml/badge.svg)](https://github.com/khush-ahuja/ResearchCrew/actions/workflows/tests.yml)
+[![tests](https://github.com/khush-ahuja/ResearchCrew/actions/workflows/tests.yml/badge.svg)](https://github.com/khush-ahuja/ResearchCrew/actions/workflows/tests.yml) [![Live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://researchcrew-khush.streamlit.app)
+
+**▶ Try it live: [researchcrew-khush.streamlit.app](https://researchcrew-khush.streamlit.app)** (pick a sample question and watch each agent step as it runs)
 
 A multi-agent research assistant built with **LangGraph**. Ask a question and a small team of agents answers it with a cited report:
 
