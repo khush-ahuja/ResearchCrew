@@ -63,4 +63,10 @@ if st.button("Research", type="primary", disabled=not question.strip()):
         st.error(f"The run stopped early ({type(e).__name__}). Web search or the model API may be "
                  "rate-limiting this shared demo; please try again in a minute.")
         st.stop()
-    st.markdown(to_markdown(final))
+    # the report's collapsible trace uses HTML <details>; render it with Streamlit's expander instead
+    report = to_markdown(final)
+    body, _, trace = report.partition("<details><summary>Agent trace</summary>")
+    st.markdown(body)
+    if trace:
+        with st.expander("Agent trace"):
+            st.markdown(trace.replace("</details>", ""))
