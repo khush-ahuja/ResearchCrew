@@ -35,7 +35,7 @@ flowchart LR
 | Sources are de-duplicated and renumbered by first citation | Clean `[1] [2] [3]` order in the final report; citations to sources that don't exist are removed and flagged |
 | Critic loop with a revision limit | Catches unsupported claims and gaps without risking an endless loop |
 | Uncited figures are found by code | A sentence that states a number after its last citation goes back to the writer even if the critic approves it. The critic is an LLM and let figures like "97 million downloads per month" through uncited |
-| An unreadable critic reply is not an approval | It is retried once, then the report says the draft was not reviewed. Earlier versions counted it as approved |
+| An unreadable critic reply is not an approval | It gets one corrective retry, then the report says the draft was not reviewed. Earlier versions counted it as approved |
 | No sources found → says so | It does not ask the model to answer from memory |
 | Search has retries and fallbacks | Tavily (if a key is set), then DuckDuckGo, then Wikipedia, each retried with backoff. An empty result counts as a miss, because a blocked DuckDuckGo request returns no rows rather than an error |
 | Search and fetch are plain interfaces | Offline fakes in tests |
@@ -93,6 +93,8 @@ The report contains the brief with renumbered citations, a **Sources** list with
 - **2 of 5 questions got no search results.** Keyless DuckDuckGo search often returns nothing to cloud IPs such as Colab's. ResearchCrew answered "no reliable sources found" instead of falling back to the model's memory, which is the intended behaviour, but it means search is the weakest link.
 - The critic sent one report back for more research and a rewrite (the mixture-of-experts question), which is also why it took longest.
 
+- **Planning mostly did not happen in this run.** In 4 of the 5 questions the crew worked from a single sub-question ([raw](eval/results.json), `sub_questions`). The cause, found a month later by printing the model's raw reply in the trace: `gpt-oss-20b` often leaves out the `]` at the end of a list, so a valid plan failed to parse and the code quietly fell back to the original question. The parser now adds missing brackets, and a reply that still can't be read gets one corrective retry and shows up in the trace.
+
 **Changed since this run:** search now retries with backoff and falls back to other engines (`FallbackSearch` in [`tools.py`](researchcrew/tools.py)), uncited figures are sent back to the writer, and an unreadable critic reply no longer counts as approval. The numbers above are from before these changes and have not been rerun yet.
 
 ## Tests
@@ -101,7 +103,7 @@ The report contains the brief with renumbered citations, a **Sources** list with
 pytest
 ```
 
-28 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
+29 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
 
 - one parallel researcher per sub-question
 - URL de-duplication within and across researchers
@@ -111,6 +113,7 @@ pytest
 - an honest "no sources" answer
 - critic follow-ups triggering new research and a rewrite
 - critic feedback reaching the writer
+- JSON with a closing bracket missing, as the model really writes it
 - an unreadable critic reply reported as "not reviewed", and the string `"false"` not counted as a yes
 - uncited figures sent back to the writer over the critic's approval
 - the revision loop staying bounded
@@ -128,7 +131,7 @@ researchcrew/
   prompts.py   one prompt per agent
   tools.py     web search (Tavily, DuckDuckGo, Wikipedia, with fallback) and page fetching
   report.py    citation renumbering, uncited-figure check and Markdown report
-  llm.py       Groq / OpenAI / Ollama chat model + tolerant JSON parsing
+  llm.py       Groq / OpenAI / Ollama chat model + JSON parsing that repairs missing brackets
 cli.py         command line
 app.py         Streamlit UI with live agent steps
 tests/         offline tests
