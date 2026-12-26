@@ -1,6 +1,9 @@
+from types import SimpleNamespace
+
 from conftest import FakeSearch, ScriptedLLM
 
 from researchcrew.graph import NO_SOURCES, merge_sources, run
+from researchcrew.report import to_markdown, uncited_figures
 
 
 def test_plan_fans_out_one_researcher_per_sub_question(search, fetch):
@@ -91,12 +94,58 @@ def test_unparseable_plan_falls_back_to_original_question(search, fetch):
     class BadPlanner(ScriptedLLM):
         def invoke(self, prompt):
             if prompt.startswith("You lead"):
-                from types import SimpleNamespace
                 return SimpleNamespace(content="sure! here are some ideas")
             return super().invoke(prompt)
 
     out = run(BadPlanner(), "What is RAG?", search, fetch)
     assert out["sub_questions"] == ["What is RAG?"]
+    assert "no usable plan" in out["trace"][0]["detail"]
+
+
+class BrokenCritic(ScriptedLLM):
+    """The critic answers in prose for the first `bad` calls."""
+
+    def __init__(self, bad, **kw):
+        super().__init__(**kw)
+        self.bad = bad
+
+    def invoke(self, prompt):
+        reply = super().invoke(prompt)
+        if prompt.startswith("You are the critic") and self.count("You are the critic") <= self.bad:
+            return SimpleNamespace(content="Looks fine to me!")
+        return reply
+
+
+def test_unreadable_critic_is_reported_as_unchecked_not_approved(search, fetch):
+    out = run(BrokenCritic(bad=99), "Explain RAG", search, fetch)
+    assert out["critique"]["ok"] is False and out["critique"]["checked"] is False
+    assert "approved" not in out["trace"][-1]["detail"]
+    assert "Not reviewed" in to_markdown(out)
+
+
+def test_critic_gets_one_retry(search, fetch):
+    out = run(BrokenCritic(bad=1), "Explain RAG", search, fetch)
+    assert out["critique"]["ok"] is True
+
+
+def test_the_string_false_is_not_an_approval(search, fetch):
+    llm = ScriptedLLM(critiques=[{"ok": "false", "issues": ["claim [1] unsupported"], "follow_ups": []}])
+    assert run(llm, "Explain RAG", search, fetch)["critique"]["ok"] is False
+
+
+def test_uncited_figure_goes_back_to_the_writer_even_if_the_critic_approves(search, fetch):
+    llm = ScriptedLLM(draft="RAG retrieves documents [1].\n- **Scale**: 97 million downloads per month.")
+    out = run(llm, "Explain RAG", search, fetch)
+    writer_calls = [c for c in llm.calls if c.startswith("You are the writer")]
+    assert len(writer_calls) == 2 and "97 million downloads" in writer_calls[1]
+    assert out["critique"]["ok"] is False
+    assert "97 million downloads" in to_markdown(out)
+
+
+def test_uncited_figures_ignores_headings_list_numbers_names_and_cited_lines():
+    draft = ("# 2. How it works\n1. It uses GPT-4 and v2 of the API.\nReleased in 2024 [1].\n"
+             "Grew 40% [2]. Then 3x more in 2026.")
+    assert uncited_figures(draft) == ["Then 3x more in 2026"]
 
 
 def test_merge_sources_skips_empty_notes():
