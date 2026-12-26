@@ -24,7 +24,7 @@ from researchcrew.config import Settings  # noqa: E402
 from researchcrew.graph import run  # noqa: E402
 from researchcrew.llm import get_llm, parse_json  # noqa: E402
 from researchcrew.report import finalize, to_markdown  # noqa: E402
-from researchcrew.tools import DuckDuckGoSearch, HttpFetch  # noqa: E402
+from researchcrew.tools import HttpFetch, default_search  # noqa: E402
 
 QUESTIONS = [
     "What is retrieval-augmented generation and what are its main failure modes?",
@@ -86,7 +86,7 @@ def main():
     for qi, q in enumerate(QUESTIONS, 1):
         llm = CountingLLM(get_llm(settings))
         t0 = time.perf_counter()
-        res = run(llm, q, DuckDuckGoSearch(), HttpFetch(), max_sub=a.max_sub)
+        res = run(llm, q, default_search(), HttpFetch(), max_sub=a.max_sub)
         secs = time.perf_counter() - t0
         text, cited, invalid = finalize(res.get("draft", ""), res.get("sources", []))
         claims = cited_claims(text, cited)
@@ -122,7 +122,8 @@ def main():
         "avg_llm_calls": round(sum(r["llm_calls"] for r in rows) / len(rows), 1),
         "avg_tokens": round(sum(r["tokens"] for r in rows) / len(rows)),
     }
-    meta = {"model": f"{settings.llm_provider}/{settings.llm_model}", "judge": a.judge, "search": "DuckDuckGo",
+    meta = {"model": f"{settings.llm_provider}/{settings.llm_model}", "judge": a.judge,
+            "search": "Tavily (if key) > DuckDuckGo > Wikipedia, 2 attempts each",
             "max_sub_questions": a.max_sub}
     (ROOT / "eval" / "results.json").write_text(
         json.dumps({"config": meta, "summary": summary, "per_question": rows}, indent=2))
