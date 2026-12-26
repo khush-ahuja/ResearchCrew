@@ -72,21 +72,25 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
     def ask(prompt: str) -> str:
         return llm.invoke(prompt).content
 
-    def ask_json(prompt: str) -> dict | None:
-        """One retry for an unreadable reply; None if it is still not a JSON object."""
-        for _ in range(2):
-            out = parse_json(ask(prompt), None)
-            if isinstance(out, dict):
-                return out
-        return None
+    def ask_json(prompt: str) -> tuple[dict | None, str]:
+        """The reply as a dict, plus a note for the trace. An unreadable reply gets one corrective retry (at
+        temperature 0 the same prompt would fail the same way); the dict is None if that fails too."""
+        reply = ask(prompt)
+        out = parse_json(reply, None)
+        if isinstance(out, dict):
+            return out, ""
+        note = f" (unreadable first reply: {reply[-80:]!r})"
+        out = parse_json(ask(prompt + prompts.FIX_JSON.format(reply=reply[:1500])), None)
+        return (out, note) if isinstance(out, dict) else (None, note)
 
     def plan(state: CrewState):
         t0 = time.perf_counter()
-        out = ask_json(prompts.PLAN.format(question=state["question"], max_sub=max_sub)) or {}
+        out, note = ask_json(prompts.PLAN.format(question=state["question"], max_sub=max_sub))
+        out = out or {}
         subs = [s.strip() for s in out.get("sub_questions", []) if isinstance(s, str) and s.strip()][:max_sub]
         detail = f"{len(subs)} sub-questions: " + " | ".join(subs) if subs else \
             "no usable plan from the model; researching the question as asked"
-        return {"sub_questions": subs or [state["question"]], "revisions": 0, "trace": _step("plan", t0, detail)}
+        return {"sub_questions": subs or [state["question"]], "revisions": 0, "trace": _step("plan", t0, detail + note)}
 
     def dispatch(state: CrewState):
         return [Send("research", {"question": state["question"], "sub_question": sq}) for sq in state["sub_questions"]]
@@ -110,7 +114,7 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
             if not text.strip():
                 continue
             read += 1
-            out = ask_json(prompts.EXTRACT.format(sub_question=sq, title=r.title, text=text[:6000])) or {}
+            out = ask_json(prompts.EXTRACT.format(sub_question=sq, title=r.title, text=text[:6000]))[0] or {}
             facts = [f.strip() for f in out.get("facts", []) if isinstance(f, str) and f.strip()]
             notes.append({"sub_question": sq, "url": r.url, "title": r.title, "facts": facts})
         n_facts = sum(len(n["facts"]) for n in notes)
@@ -134,11 +138,11 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
         t0 = time.perf_counter()
         if not state["sources"]:
             return {"critique": {"ok": True, "issues": [], "follow_ups": []}}
-        out = ask_json(prompts.CRITIQUE.format(question=state["question"], draft=state["draft"],
-                                               sources=format_sources(state["sources"])))
+        out, note = ask_json(prompts.CRITIQUE.format(question=state["question"], draft=state["draft"],
+                                                     sources=format_sources(state["sources"])))
         if out is None:
             return {"critique": {"ok": False, "checked": False, "issues": [UNCHECKED], "follow_ups": []},
-                    "trace": _step("critique", t0, "not checked: unreadable reply from the critic")}
+                    "trace": _step("critique", t0, "not checked" + note)}
         uncited = [f"no citation for: {s}" for s in uncited_figures(state["draft"])]
         done = set(state.get("researched", []))
         follow = [f for f in out.get("follow_ups", []) if isinstance(f, str) and f.strip() and f not in done][:2]

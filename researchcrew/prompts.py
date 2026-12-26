@@ -48,3 +48,10 @@ FEEDBACK = """
 The critic flagged these problems in your previous draft. Fix them; drop any claim you cannot support:
 {issues}
 """
+
+FIX_JSON = """
+
+Your previous reply could not be parsed as JSON:
+{reply}
+
+Reply again with one complete, valid JSON object in the format asked for, and nothing else."""
