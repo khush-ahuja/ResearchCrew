@@ -34,6 +34,8 @@ flowchart LR
 | Facts are extracted per page, with the URL attached | The writer only sees facts that came from a real page, which makes citations checkable |
 | Sources are de-duplicated and renumbered by first citation | Clean `[1] [2] [3]` order in the final report; citations to sources that don't exist are removed and flagged |
 | Critic loop with a revision limit | Catches unsupported claims and gaps without risking an endless loop |
+| Uncited figures are found by code | A sentence that states a number after its last citation goes back to the writer even if the critic approves it. The critic is an LLM and let figures like "97 million downloads per month" through uncited |
+| An unreadable critic reply is not an approval | It is retried once, then the report says the draft was not reviewed. Earlier versions counted it as approved |
 | No sources found → says so | It does not ask the model to answer from memory |
 | Search has retries and fallbacks | Tavily (if a key is set), then DuckDuckGo, then Wikipedia, each retried with backoff. An empty result counts as a miss, because a blocked DuckDuckGo request returns no rows rather than an error |
 | Search and fetch are plain interfaces | Offline fakes in tests |
@@ -91,7 +93,7 @@ The report contains the brief with renumbered citations, a **Sources** list with
 - **2 of 5 questions got no search results.** Keyless DuckDuckGo search often returns nothing to cloud IPs such as Colab's. ResearchCrew answered "no reliable sources found" instead of falling back to the model's memory, which is the intended behaviour, but it means search is the weakest link.
 - The critic sent one report back for more research and a rewrite (the mixture-of-experts question), which is also why it took longest.
 
-**Changed since this run:** search now retries with backoff and falls back to other engines (`FallbackSearch` in [`tools.py`](researchcrew/tools.py)). The numbers above are from before that change and have not been rerun yet.
+**Changed since this run:** search now retries with backoff and falls back to other engines (`FallbackSearch` in [`tools.py`](researchcrew/tools.py)), uncited figures are sent back to the writer, and an unreadable critic reply no longer counts as approval. The numbers above are from before these changes and have not been rerun yet.
 
 ## Tests
 
@@ -99,7 +101,7 @@ The report contains the brief with renumbered citations, a **Sources** list with
 pytest
 ```
 
-23 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
+28 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
 
 - one parallel researcher per sub-question
 - URL de-duplication within and across researchers
@@ -109,6 +111,8 @@ pytest
 - an honest "no sources" answer
 - critic follow-ups triggering new research and a rewrite
 - critic feedback reaching the writer
+- an unreadable critic reply reported as "not reviewed", and the string `"false"` not counted as a yes
+- uncited figures sent back to the writer over the critic's approval
 - the revision loop staying bounded
 - citation renumbering and removal of invented citations
 - HTML cleaning
@@ -123,7 +127,7 @@ researchcrew/
   graph.py     LangGraph workflow: planner, parallel researchers, writer, critic
   prompts.py   one prompt per agent
   tools.py     web search (Tavily, DuckDuckGo, Wikipedia, with fallback) and page fetching
-  report.py    citation renumbering and Markdown report
+  report.py    citation renumbering, uncited-figure check and Markdown report
   llm.py       Groq / OpenAI / Ollama chat model + tolerant JSON parsing
 cli.py         command line
 app.py         Streamlit UI with live agent steps
