@@ -20,7 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from researchcrew import prompts
-from researchcrew.llm import as_bool, parse_json
+from researchcrew.llm import as_bool, parse_json, plain_citations
 from researchcrew.report import uncited_figures
 from researchcrew.tools import Fetch, Search
 
@@ -129,8 +129,8 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
         crit = state.get("critique") or {}
         feedback = prompts.FEEDBACK.format(issues="\n".join(f"- {i}" for i in crit.get("issues", []))) \
             if crit and not crit.get("ok", True) and crit.get("issues") else ""
-        draft = ask(prompts.WRITE.format(question=state["question"], sources=format_sources(sources),
-                                         feedback=feedback)).strip()
+        draft = plain_citations(ask(prompts.WRITE.format(question=state["question"], sources=format_sources(sources),
+                                                         feedback=feedback))).strip()
         return {"sources": sources, "draft": draft,
                 "trace": _step("write", t0, f"{len(sources)} sources" + (", revised" if feedback else ""))}
 
