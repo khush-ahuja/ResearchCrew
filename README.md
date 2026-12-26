@@ -103,7 +103,7 @@ The report contains the brief with renumbered citations, a **Sources** list with
 pytest
 ```
 
-29 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
+30 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
 
 - one parallel researcher per sub-question
 - URL de-duplication within and across researchers
