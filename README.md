@@ -35,7 +35,8 @@ flowchart LR
 | Sources are de-duplicated and renumbered by first citation | Clean `[1] [2] [3]` order in the final report; citations to sources that don't exist are removed and flagged |
 | Critic loop with a revision limit | Catches unsupported claims and gaps without risking an endless loop |
 | No sources found → says so | It does not ask the model to answer from memory |
-| Search and fetch are plain interfaces | DuckDuckGo (no key) or Tavily in production; offline fakes in tests |
+| Search has retries and fallbacks | Tavily (if a key is set), then DuckDuckGo, then Wikipedia, each retried with backoff. An empty result counts as a miss, because a blocked DuckDuckGo request returns no rows rather than an error |
+| Search and fetch are plain interfaces | Offline fakes in tests |
 | Failures are contained | A failed search or unreadable page is logged in the trace and the rest of the crew carries on (falls back to the search snippet) |
 
 ## Quick start
@@ -76,7 +77,7 @@ The report contains the brief with renumbered citations, a **Sources** list with
 
 ## Real-web run
 
-[`eval/run_eval.py`](eval/run_eval.py) runs ResearchCrew on 5 research questions against the live web (DuckDuckGo search, answer model `openai/gpt-oss-20b` on Groq), then has a separate model (`openai/gpt-oss-120b`) check every cited sentence against the page it cites. Run it with [`eval_colab.ipynb`](eval_colab.ipynb). Results from 26 Nov 2026 ([raw](eval/results.json)):
+[`eval/run_eval.py`](eval/run_eval.py) runs ResearchCrew on 5 research questions against the live web (DuckDuckGo search, answer model `openai/gpt-oss-20b` on Groq), then has a separate model (`openai/gpt-oss-120b`) check every cited sentence against the facts the researcher extracted from the page it cites. That measures whether the writer stayed faithful to its notes. It does not re-check the notes against the page, so an extraction mistake would go unnoticed. Run it with [`eval_colab.ipynb`](eval_colab.ipynb). Results from 26 Nov 2026 ([raw](eval/results.json)):
 
 | Question | Sources cited | Cited sentences | Supported by their source | Critic rewrites | Time |
 |---|---|---|---|---|---|
@@ -86,11 +87,11 @@ The report contains the brief with renumbered citations, a **Sources** list with
 | What RAG is and how it fails | 0 | 0 | n/a | 0 | 3 s |
 | How LoRA reduces fine-tuning cost | 0 | 0 | n/a | 0 | 2 s |
 
-- **81.5% of cited sentences (22 of 27) were supported** by the page they cite; no citation pointed to a source that doesn't exist.
+- **81.5% of cited sentences (22 of 27) were supported** by the facts extracted from their source (95% CI 63–92%, Wilson, and only 3 reports, so treat it as indicative); no citation pointed to a source that doesn't exist.
 - **2 of 5 questions got no search results.** Keyless DuckDuckGo search often returns nothing to cloud IPs such as Colab's. ResearchCrew answered "no reliable sources found" instead of falling back to the model's memory, which is the intended behaviour, but it means search is the weakest link.
 - The critic sent one report back for more research and a rewrite (the mixture-of-experts question), which is also why it took longest.
 
-Next: retry search with backoff and support an API-backed search (`TavilySearch` is already in `tools.py`), then rerun on a larger question set.
+**Changed since this run:** search now retries with backoff and falls back to other engines (`FallbackSearch` in [`tools.py`](researchcrew/tools.py)). The numbers above are from before that change and have not been rerun yet.
 
 ## Tests
 
@@ -98,12 +99,13 @@ Next: retry search with backoff and support an API-backed search (`TavilySearch`
 pytest
 ```
 
-19 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
+23 offline tests use a scripted LLM, a fake search engine and a fake web, so they run in under a second with no API keys. They cover:
 
 - one parallel researcher per sub-question
 - URL de-duplication within and across researchers
 - fallback to the search snippet when a page can't be read
 - a failed search not crashing the run
+- search retry, backoff and fallback order, and telling "nothing found" from "search is down"
 - an honest "no sources" answer
 - critic follow-ups triggering new research and a rewrite
 - critic feedback reaching the writer
@@ -120,7 +122,7 @@ CI runs ruff and the tests on Python 3.10–3.12.
 researchcrew/
   graph.py     LangGraph workflow: planner, parallel researchers, writer, critic
   prompts.py   one prompt per agent
-  tools.py     web search (DuckDuckGo / Tavily) and page fetching
+  tools.py     web search (Tavily, DuckDuckGo, Wikipedia, with fallback) and page fetching
   report.py    citation renumbering and Markdown report
   llm.py       Groq / OpenAI / Ollama chat model + tolerant JSON parsing
 cli.py         command line
@@ -130,4 +132,4 @@ tests/         offline tests
 
 ## Tech
 
-Python · LangGraph · LangChain · Groq / OpenAI / Ollama · DuckDuckGo / Tavily search · httpx · BeautifulSoup · Streamlit · pytest · GitHub Actions
+Python · LangGraph · LangChain · Groq / OpenAI / Ollama · Tavily / DuckDuckGo / Wikipedia search · httpx · BeautifulSoup · Streamlit · pytest · GitHub Actions

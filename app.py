@@ -2,7 +2,6 @@
 
     streamlit run app.py
 """
-import os
 
 import streamlit as st
 
@@ -10,7 +9,7 @@ from researchcrew.config import Settings
 from researchcrew.graph import build_graph
 from researchcrew.llm import get_llm
 from researchcrew.report import to_markdown
-from researchcrew.tools import DuckDuckGoSearch, HttpFetch, TavilySearch
+from researchcrew.tools import HttpFetch, default_search
 
 MAX_QUESTION_CHARS = 300
 MAX_RUNS_PER_SESSION = 3  # each run makes many LLM calls; protects the shared API quota on the public demo
@@ -46,8 +45,7 @@ if st.button("Research", type="primary", disabled=not question.strip()):
                  "Run it locally for unlimited use (see GitHub).")
         st.stop()
     st.session_state.runs += 1
-    key = os.getenv("TAVILY_API_KEY")
-    graph = build_graph(get_llm(Settings()), TavilySearch(key) if key else DuckDuckGoSearch(), HttpFetch(),
+    graph = build_graph(get_llm(Settings()), default_search(), HttpFetch(),
                         max_sub=max_sub)
     final: dict = {"question": question}
     try:
