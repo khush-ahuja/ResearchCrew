@@ -4,6 +4,25 @@ import re
 _CITE = re.compile(r"\[(\d+)\]")
 
 
+_LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+_FIGURE = re.compile(r"(?<![\w-])\d")  # 97 million, 2026, >10,000; not GPT-4 or v2
+
+
+def uncited_figures(draft: str) -> list[str]:
+    """Paragraphs and bullets that state a number after their last citation, or with no citation at all.
+
+    Figures are the claims a reader is most likely to reuse, so this does not depend on an LLM noticing them.
+    """
+    found = []
+    for line in draft.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        tail = _CITE.split(_LIST_MARK.sub("", line))[-1]
+        if _FIGURE.search(tail):
+            found.append(re.sub(r"[*_`]", "", tail).strip(" .")[:160])
+    return found
+
+
 def finalize(draft: str, sources: list[dict]) -> tuple[str, list[dict], list[int]]:
     """Renumbers citations by first appearance (1, 2, 3...), keeps only cited sources,
     and removes citations that point to sources that do not exist (returned as `invalid`)."""
@@ -35,7 +54,9 @@ def to_markdown(result: dict) -> str:
     notes = []
     if invalid:
         notes.append(f"{len(invalid)} citation(s) to non-existent sources were removed.")
-    if crit and not crit.get("ok", True):
+    if crit and not crit.get("checked", True):
+        notes.append("Not reviewed: " + "; ".join(crit.get("issues", [])) + ".")
+    elif crit and not crit.get("ok", True):
         notes.append("The critic still had concerns after the final revision: " + "; ".join(crit.get("issues", [])))
     if notes:
         out += ["> " + " ".join(notes), ""]

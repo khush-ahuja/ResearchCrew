@@ -8,7 +8,9 @@
 - planner     splits the question into searchable sub-questions
 - researchers search the web, read the top pages and extract facts with their source URL (map step)
 - writer      merges and de-duplicates notes, numbers the sources, writes a brief with [n] citations (reduce)
-- critic      checks claims against sources; can request follow-up research or a rewrite (bounded loop)
+- critic      checks claims against sources; can request follow-up research or a rewrite (bounded loop).
+              Figures without a citation are found by code, not left to the model to notice. If the critic's
+              reply can't be read, the draft is reported as unchecked, never as approved.
 """
 import operator
 import time
@@ -18,10 +20,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from researchcrew import prompts
-from researchcrew.llm import parse_json
+from researchcrew.llm import as_bool, parse_json
+from researchcrew.report import uncited_figures
 from researchcrew.tools import Fetch, Search
 
 NO_SOURCES = "I could not find reliable sources for this question."
+UNCHECKED = "the critic's reply could not be read, so this draft was not checked against its sources"
 
 
 class CrewState(TypedDict, total=False):
@@ -68,13 +72,21 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
     def ask(prompt: str) -> str:
         return llm.invoke(prompt).content
 
+    def ask_json(prompt: str) -> dict | None:
+        """One retry for an unreadable reply; None if it is still not a JSON object."""
+        for _ in range(2):
+            out = parse_json(ask(prompt), None)
+            if isinstance(out, dict):
+                return out
+        return None
+
     def plan(state: CrewState):
         t0 = time.perf_counter()
-        out = parse_json(ask(prompts.PLAN.format(question=state["question"], max_sub=max_sub)), {})
+        out = ask_json(prompts.PLAN.format(question=state["question"], max_sub=max_sub)) or {}
         subs = [s.strip() for s in out.get("sub_questions", []) if isinstance(s, str) and s.strip()][:max_sub]
-        subs = subs or [state["question"]]
-        return {"sub_questions": subs, "revisions": 0,
-                "trace": _step("plan", t0, f"{len(subs)} sub-questions: " + " | ".join(subs))}
+        detail = f"{len(subs)} sub-questions: " + " | ".join(subs) if subs else \
+            "no usable plan from the model; researching the question as asked"
+        return {"sub_questions": subs or [state["question"]], "revisions": 0, "trace": _step("plan", t0, detail)}
 
     def dispatch(state: CrewState):
         return [Send("research", {"question": state["question"], "sub_question": sq}) for sq in state["sub_questions"]]
@@ -98,7 +110,7 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
             if not text.strip():
                 continue
             read += 1
-            out = parse_json(ask(prompts.EXTRACT.format(sub_question=sq, title=r.title, text=text[:6000])), {})
+            out = ask_json(prompts.EXTRACT.format(sub_question=sq, title=r.title, text=text[:6000])) or {}
             facts = [f.strip() for f in out.get("facts", []) if isinstance(f, str) and f.strip()]
             notes.append({"sub_question": sq, "url": r.url, "title": r.title, "facts": facts})
         n_facts = sum(len(n["facts"]) for n in notes)
@@ -122,18 +134,25 @@ def build_graph(llm, search: Search, fetch: Fetch, max_sub: int = 4, results_per
         t0 = time.perf_counter()
         if not state["sources"]:
             return {"critique": {"ok": True, "issues": [], "follow_ups": []}}
-        out = parse_json(ask(prompts.CRITIQUE.format(question=state["question"], sources=format_sources(
-            state["sources"]), draft=state["draft"])), {"ok": True})
+        out = ask_json(prompts.CRITIQUE.format(question=state["question"], draft=state["draft"],
+                                               sources=format_sources(state["sources"])))
+        if out is None:
+            return {"critique": {"ok": False, "checked": False, "issues": [UNCHECKED], "follow_ups": []},
+                    "trace": _step("critique", t0, "not checked: unreadable reply from the critic")}
+        uncited = [f"no citation for: {s}" for s in uncited_figures(state["draft"])]
         done = set(state.get("researched", []))
         follow = [f for f in out.get("follow_ups", []) if isinstance(f, str) and f.strip() and f not in done][:2]
-        crit = {"ok": bool(out.get("ok", True)), "issues": out.get("issues", []) or [], "follow_ups": follow}
-        detail = "approved" if crit["ok"] else f"{len(crit['issues'])} issues, {len(follow)} follow-ups"
+        issues = [str(i) for i in out.get("issues") or []] + uncited
+        crit = {"ok": as_bool(out.get("ok")) and not uncited, "checked": True, "issues": issues, "follow_ups": follow}
+        detail = "approved" if crit["ok"] else f"{len(issues)} issues, {len(follow)} follow-ups"
+        if uncited:
+            detail += f" ({len(uncited)} uncited figures)"
         return {"critique": crit, "revisions": state["revisions"] + (0 if crit["ok"] else 1),
                 "trace": _step("critique", t0, detail)}
 
     def after_critique(state: CrewState):
         crit = state["critique"]
-        if crit["ok"] or state["revisions"] > max_revisions:
+        if crit["ok"] or not crit.get("checked", True) or state["revisions"] > max_revisions:
             return END
         if crit["follow_ups"]:
             return [Send("research", {"question": state["question"], "sub_question": q}) for q in crit["follow_ups"]]
