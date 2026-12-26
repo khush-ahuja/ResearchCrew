@@ -151,3 +151,15 @@ def test_uncited_figures_ignores_headings_list_numbers_names_and_cited_lines():
 def test_merge_sources_skips_empty_notes():
     notes = [{"url": "u1", "title": "t", "facts": []}, {"url": "u2", "title": "t2", "facts": ["f", "f"]}]
     assert merge_sources(notes) == [{"id": 1, "url": "u2", "title": "t2", "facts": ["f"]}]
+
+
+def test_parse_json_adds_a_closing_bracket_the_model_left_out():
+    # gpt-oss-20b ends lists like this often; the plan is fine and used to be thrown away
+    from researchcrew.llm import parse_json
+
+    reply = '{"sub_questions": ["What is MCP?", "Why use \\"it\\" [now]?"}'
+    assert parse_json(reply, None) == {"sub_questions": ["What is MCP?", 'Why use "it" [now]?']}
+    assert parse_json('{"a": {"b": [1, 2}}', None) == {"a": {"b": [1, 2]}}
+    assert parse_json('[{"a": 1}, {"a": 2}]', None) == [{"a": 1}, {"a": 2}]
+    assert parse_json("no json here", "default") == "default"
+    assert parse_json('{"a": tru}', "default") == "default"
